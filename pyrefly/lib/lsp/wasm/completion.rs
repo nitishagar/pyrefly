@@ -670,7 +670,9 @@ impl Transaction<'_> {
                 let key = bindings.idx_to_key(idx);
                 let binding = bindings.get(idx);
                 let label = match key {
-                    Key::Definition(id) => module_info.code_at(id.range()),
+                    Key::Definition(id) | Key::GlobalEnumMember(id) => {
+                        module_info.code_at(id.range())
+                    }
                     Key::Import(import) if matches!(binding, Binding::Module(_)) => {
                         import.0.as_str()
                     }

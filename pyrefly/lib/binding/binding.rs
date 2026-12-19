@@ -925,6 +925,8 @@ pub(crate) enum Key {
     UpstreamExport(Box<Name>),
     /// I am defined in this module at this location.
     Definition(ShortIdentifier),
+    /// I am an enum member exported into module scope by `enum.global_enum`.
+    GlobalEnumMember(ShortIdentifier),
     /// I am a mutable capture (`global` or `nonlocal`) declared at this location.
     MutableCapture(ShortIdentifier),
     /// I am a name with possible attribute/subscript narrowing coming from an assignment at this location.
@@ -1051,7 +1053,7 @@ impl Ranged for Key {
             // pattern for other keys — nearly all keys should carry a real source range.
             Self::ImplicitGlobal(_) | Self::UpstreamExport(_) => TextRange::default(),
             Self::OverlayImport(x) => x.1,
-            Self::Definition(x) => x.range(),
+            Self::Definition(x) | Self::GlobalEnumMember(x) => x.range(),
             Self::MutableCapture(x) => x.range(),
             Self::FacetAssign(x) | Self::AttributeEffect(x) => x.range(),
             Self::FinallyFacets(x) => x.1,
@@ -1107,6 +1109,9 @@ impl DisplayWith<Module> for Key {
             Self::ImplicitGlobal(n) => write!(f, "Key::Global({n})"),
             Self::UpstreamExport(n) => write!(f, "Key::UpstreamExport({n})"),
             Self::Definition(x) => write!(f, "Key::Definition({})", short(ctx, *x)),
+            Self::GlobalEnumMember(x) => {
+                write!(f, "Key::GlobalEnumMember({})", short(ctx, *x))
+            }
             Self::MutableCapture(x) => write!(f, "Key::MutableCapture({})", short(ctx, *x)),
             Self::AttributeEffect(x) => write!(f, "Key::AttributeEffect({})", short(ctx, *x)),
             Self::FacetAssign(x) => write!(f, "Key::FacetAssign({})", short(ctx, *x)),
@@ -3343,6 +3348,8 @@ pub(crate) enum Binding {
     /// A sentinel, with the annotation of its variable, the range of its `Sentinel` call and its
     /// declaration. Its name is the answer of `KeySentinelName`.
     Sentinel(Box<(Option<Idx<KeyAnnotation>>, TextRange, DeclarationId)>),
+    /// An enum member exported into module scope by `enum.global_enum` on the class at the index.
+    EnumGlobalMember(Box<(Idx<KeyClass>, Name)>),
 }
 
 impl DisplayWith<Bindings> for Binding {
@@ -3385,6 +3392,9 @@ impl DisplayWith<Bindings> for Binding {
             Self::TypeVarTuple(x) => {
                 let (a, name, call, _) = x.as_ref();
                 write!(f, "TypeVarTuple({}, {name}, {})", ann(a), m.display(call))
+            }
+            Self::EnumGlobalMember(x) => {
+                write!(f, "EnumGlobalMember({}, {})", ctx.display(x.0), x.1)
             }
             Self::Sentinel(x) => {
                 let (a, range, declaration) = x.as_ref();
@@ -3827,7 +3837,8 @@ impl Binding {
             | Binding::BranchTest(..)
             | Binding::BranchEnd(..)
             | Binding::FunctoolsWrapperMutation(..)
-            | Binding::Sentinel(..) => None,
+            | Binding::Sentinel(..)
+            | Binding::EnumGlobalMember(..) => None,
         }
     }
 
@@ -3863,6 +3874,11 @@ impl Binding {
             Binding::NameAssign(x) if x.receiver_idx.is_some() => Some(SymbolKind::Class),
             Binding::NameAssign(x) if is_constant_name(&x.name) => Some(SymbolKind::Constant),
             Binding::Sentinel(_) => Some(SymbolKind::Constant),
+            Binding::EnumGlobalMember(x) => Some(if is_constant_name(&x.1) {
+                SymbolKind::Constant
+            } else {
+                SymbolKind::Variable
+            }),
             Binding::NameAssign(_) => Some(SymbolKind::Variable),
             Binding::LambdaParameter(..)
             | Binding::StaticLambdaParameter(_)

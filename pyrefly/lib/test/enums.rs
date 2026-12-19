@@ -35,6 +35,158 @@ class E(enum.Enum):
     assert_eq!(fields, vec!["X", "Y"]);
 }
 
+fn global_enum_env() -> TestEnv {
+    let mut env = TestEnv::new();
+    env.add(
+        "defs",
+        r#"import enum
+
+@enum.global_enum
+class Color(enum.Enum):
+    red = 1
+    BLUE = 2
+    alias = red
+"#,
+    );
+    env
+}
+
+testcase!(
+    test_enum_global_enum,
+    r#"
+import enum
+from typing import Literal, assert_type
+
+@enum.global_enum
+class Color(enum.Enum):
+    RED = 1
+    GREEN = 2
+    ALIAS = RED
+    LOW, HIGH = 3, 4
+
+assert_type(RED, Literal[Color.RED])
+assert_type(GREEN, Literal[Color.GREEN])
+assert_type(ALIAS, Literal[Color.RED])
+assert_type(LOW, Literal[Color.LOW])
+assert_type(HIGH, Literal[Color.HIGH])
+assert_type(Color.RED, Literal[Color.RED])
+assert_type(Color.ALIAS, Literal[Color.RED])
+"#,
+);
+
+testcase!(
+    test_enum_global_enum_decorator_forms,
+    r#"
+import enum as e
+from enum import Enum, global_enum
+from enum import global_enum as ge
+from typing import Literal, assert_type
+
+@global_enum
+class Direct(Enum):
+    A = 1
+
+@ge
+class Aliased(Enum):
+    B = 1
+
+@e.global_enum
+class QualifiedAlias(Enum):
+    C = 1
+
+assert_type(A, Literal[Direct.A])
+assert_type(B, Literal[Aliased.B])
+assert_type(C, Literal[QualifiedAlias.C])
+"#,
+);
+
+testcase!(
+    test_enum_global_enum_importable,
+    global_enum_env(),
+    r#"
+from defs import Color, red, BLUE, alias
+from typing import Literal, assert_type
+
+assert_type(red, Literal[Color.red])
+assert_type(BLUE, Literal[Color.BLUE])
+assert_type(alias, Literal[Color.red])
+"#,
+);
+
+testcase!(
+    test_enum_global_enum_skips_nonmembers,
+    r#"
+import enum
+from enum import nonmember
+from typing import Literal, assert_type
+
+@enum.global_enum
+class Color(enum.Enum):
+    RED = 1
+    _ignore_ = []
+    __PRIVATE = 2
+    ann_only: int
+    f = nonmember(3)
+    g = lambda: 4
+    s = staticmethod(lambda: 5)
+    c = classmethod(lambda cls: 6)
+    p = property(lambda self: 7)
+
+    def method(self) -> None:
+        pass
+
+    class Inner:
+        pass
+
+assert_type(RED, Literal[Color.RED])
+assert_type(Color.f, int)
+ann_only  # E: Could not find name `ann_only`
+method  # E: Could not find name `method`
+Inner  # E: Could not find name `Inner`
+_ignore_  # E: Could not find name `_ignore_`
+__PRIVATE  # E: Could not find name `__PRIVATE`
+f  # E: Could not find name `f`
+g  # E: Could not find name `g`
+s  # E: Could not find name `s`
+c  # E: Could not find name `c`
+p  # E: Could not find name `p`
+"#,
+);
+
+testcase!(
+    test_enum_global_enum_assignment_alias_not_injected,
+    r#"
+import enum
+from typing import Literal, assert_type
+
+ge = enum.global_enum
+
+@ge
+class Color(enum.Enum):
+    RED = 1
+
+assert_type(Color.RED, Literal[Color.RED])
+RED  # E: Could not find name `RED`
+"#,
+);
+
+testcase!(
+    test_enum_global_enum_unrelated_decorator_not_injected,
+    r#"
+from typing import assert_type
+
+def global_enum(cls):
+    return cls
+
+@global_enum
+class NotEnum:
+    RED = 1
+
+assert_type(NotEnum.RED, int)
+RED  # E: Could not find name `RED`
+"#,
+);
+
 testcase!(
     test_enum_basic,
     r#"

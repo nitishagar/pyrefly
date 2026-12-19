@@ -91,8 +91,10 @@ pub(crate) fn find_definition_key_from<'a>(
     let mut aliases = SmallSet::new();
     loop {
         // Most keys that the IDE index looks up are definitions, which need no walk.
-        if let key @ (Key::Definition(..) | Key::Import(..) | Key::ImplicitGlobal(..)) =
-            bindings.idx_to_key(start)
+        if let key @ (Key::Definition(..)
+        | Key::GlobalEnumMember(..)
+        | Key::Import(..)
+        | Key::ImplicitGlobal(..)) = bindings.idx_to_key(start)
         {
             return Some(key);
         }
@@ -104,7 +106,13 @@ pub(crate) fn find_definition_key_from<'a>(
         let end = nearest?;
         let key = bindings.idx_to_key(end);
         match (key, bindings.get(end)) {
-            (Key::Definition(..) | Key::Import(..) | Key::ImplicitGlobal(..), _)
+            (
+                Key::Definition(..)
+                | Key::GlobalEnumMember(..)
+                | Key::Import(..)
+                | Key::ImplicitGlobal(..),
+                _,
+            )
             | (_, Binding::IterableValueComprehension(..) | Binding::IterableValueLoop(..)) => {
                 return Some(key);
             }

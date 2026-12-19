@@ -263,6 +263,14 @@ impl<'a> BindingsBuilder<'a> {
 
     fn class_def_inner(&mut self, mut x: StmtClassDef, parent: &NestingContext) {
         let (mut class_object, class_indices) = self.class_object_and_indices(&x.name);
+        let global_enum_members = if self.scopes.in_module_scope() {
+            self.global_enum_members
+                .get(&x.name.range)
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         let deprecation = x
             .decorator_list
             .iter()
@@ -676,6 +684,14 @@ impl<'a> BindingsBuilder<'a> {
         // The decorators are applied once the class is created, before its name is bound.
         if !decorators.is_empty() {
             self.scopes.raise_point(Op::Decorator);
+        }
+        for (member_name, member_range) in global_enum_members {
+            let member_ident = Identifier::new(member_name.clone(), member_range);
+            let idx = self.insert_binding(
+                Key::GlobalEnumMember(ShortIdentifier::new(&member_ident)),
+                Binding::EnumGlobalMember(Box::new((class_indices.class_idx, member_name))),
+            );
+            self.bind_name(&member_ident.id, idx, FlowStyle::Other);
         }
         self.bind_current_as(
             &x.name,

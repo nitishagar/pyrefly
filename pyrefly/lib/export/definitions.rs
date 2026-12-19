@@ -38,6 +38,8 @@ use ruff_python_ast::Stmt;
 use ruff_python_ast::StmtClassDef;
 use ruff_python_ast::StmtExpr;
 use ruff_python_ast::StmtFunctionDef;
+use ruff_python_ast::helpers::is_dunder;
+use ruff_python_ast::helpers::is_sunder;
 use ruff_python_ast::name::Name;
 use ruff_text_size::Ranged;
 use ruff_text_size::TextRange;
@@ -77,6 +79,8 @@ pub(crate) enum DefinitionStyle {
     Annotated(SymbolKind, ShortIdentifier),
     /// An unannotated definition in this module, e.g. `x = 1` or `def x(): ...`
     Unannotated(SymbolKind),
+    /// An enum member exported into module scope by `enum.global_enum`.
+    GlobalEnumMember,
     /// Defined as an implicit global like `__name__`.
     ImplicitGlobal,
     /// Imported with an alias, e.g. `from x import y as z`
@@ -164,6 +168,7 @@ impl DefinitionSites {
             }
             DefinitionStyle::Annotated(..)
             | DefinitionStyle::Unannotated(..)
+            | DefinitionStyle::GlobalEnumMember
             | DefinitionStyle::ImportAs(..)
             | DefinitionStyle::ImportModuleAs(..)
             | DefinitionStyle::ImportAsEq(..)
@@ -385,6 +390,9 @@ pub(crate) struct Definitions {
     pub(crate) ruled_out: Option<Box<RuledOutNames>>,
     /// Special exports defined in this module
     pub(crate) special_exports: SmallMap<Name, SpecialExport>,
+    /// Enum members exported into module scope by `enum.global_enum`, keyed by the class-name
+    /// range of the decorated class.
+    pub(crate) global_enum_members: SmallMap<TextRange, Vec<(Name, TextRange)>>,
     /// Names that are read (not just defined) in this scope.
     /// Used to compute implicit captures when entering nested function scopes.
     pub(crate) name_reads: SmallSet<Name>,
@@ -716,6 +724,7 @@ impl Definitions {
                         def.style,
                         DefinitionStyle::Annotated(..)
                             | DefinitionStyle::Unannotated(..)
+                            | DefinitionStyle::GlobalEnumMember
                             | DefinitionStyle::ImportAsEq(_)
                     ))
             {
@@ -746,6 +755,67 @@ impl Definitions {
             }
         }
     }
+}
+
+/// The direct class-body assignments that `enum.global_enum` exports to module scope.
+/// Names defined by methods/nested classes, mangled/sunder/dunder names, and values that
+/// construct lambdas/nonmembers/descriptors are excluded.
+pub(crate) fn global_enum_member_definitions(body: &[Stmt]) -> Vec<(Name, TextRange)> {
+    fn is_excluded_value(value: &Expr) -> bool {
+        match value {
+            Expr::Lambda(_) => true,
+            Expr::Call(call) => {
+                let callee = match &*call.func {
+                    Expr::Name(name) => Some(name.id.as_str()),
+                    Expr::Attribute(attr) => Some(attr.attr.as_str()),
+                    _ => None,
+                };
+                matches!(
+                    callee,
+                    Some("nonmember" | "staticmethod" | "classmethod" | "property")
+                )
+            }
+            _ => false,
+        }
+    }
+    fn is_member_name(name: &Name) -> bool {
+        !Ast::is_mangled_attr(name) && !is_sunder(name.as_str()) && !is_dunder(name.as_str())
+    }
+    let mut members: SmallMap<Name, Option<TextRange>> = SmallMap::new();
+    for stmt in body {
+        match stmt {
+            Stmt::Assign(x) => {
+                for target in &x.targets {
+                    Ast::expr_lvalue(target, &mut |name| {
+                        let range = (is_member_name(&name.id) && !is_excluded_value(&x.value))
+                            .then_some(name.range);
+                        members.insert(name.id.clone(), range);
+                    });
+                }
+            }
+            Stmt::AnnAssign(x) => {
+                let Some(value) = &x.value else {
+                    continue;
+                };
+                Ast::expr_lvalue(&x.target, &mut |name| {
+                    let range = (is_member_name(&name.id) && !is_excluded_value(value))
+                        .then_some(name.range);
+                    members.insert(name.id.clone(), range);
+                });
+            }
+            Stmt::FunctionDef(x) => {
+                members.insert(x.name.id.clone(), None);
+            }
+            Stmt::ClassDef(x) => {
+                members.insert(x.name.id.clone(), None);
+            }
+            _ => {}
+        }
+    }
+    members
+        .into_iter()
+        .filter_map(|(name, range)| range.map(|range| (name, range)))
+        .collect()
 }
 
 impl DefinitionsBuilder {
@@ -784,6 +854,19 @@ impl DefinitionsBuilder {
     fn is_deprecated_decorator(&self, func: &Expr) -> bool {
         SpecialExport::from_syntax(func) == Some(SpecialExport::Deprecated)
             || self.decorator_special_export(func) == Some(SpecialExport::Deprecated)
+    }
+
+    fn is_global_enum_decorator(&self, expr: &Expr) -> bool {
+        let local_name = match expr {
+            Expr::Name(name) => &name.id,
+            Expr::Attribute(ExprAttribute { value, .. }) => match &**value {
+                Expr::Name(base) => &base.id,
+                _ => return false,
+            },
+            _ => return false,
+        };
+        self.inner.definitions.contains_key(local_name)
+            && self.decorator_special_export(expr) == Some(SpecialExport::GlobalEnum)
     }
 
     fn stmts(&mut self, xs: &[Stmt]) {
@@ -1097,8 +1180,10 @@ impl DefinitionsBuilder {
             ) => {
                 self.inner.last_finally_or_class = Some(x.range());
                 let mut deprecated_decoration = None;
+                let mut is_global_enum = false;
                 for d in decorator_list {
                     self.named_in_expr(&d.expression);
+                    is_global_enum |= self.is_global_enum_decorator(&d.expression);
                     if deprecated_decoration.is_none() {
                         deprecated_decoration = parse_deprecation(&d.expression, |func| {
                             self.is_deprecated_decorator(func)
@@ -1119,6 +1204,19 @@ impl DefinitionsBuilder {
                 }
                 if let Some(decoration) = deprecated_decoration {
                     self.inner.deprecated.insert(name.id.clone(), decoration);
+                }
+                if is_global_enum && self.is_module_scope {
+                    let members = global_enum_member_definitions(&class_def.body);
+                    if !members.is_empty() {
+                        for (member_name, member_range) in &members {
+                            self.add_name(
+                                member_name,
+                                *member_range,
+                                DefinitionStyle::GlobalEnumMember,
+                            );
+                        }
+                        self.inner.global_enum_members.insert(name.range, members);
+                    }
                 }
                 self.add_identifier_with_docs(
                     name,

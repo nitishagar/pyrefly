@@ -8112,6 +8112,7 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
             }
             Binding::Delete(x) => self.binding_to_type_info_delete(x, errors),
             Binding::ClearFacets(x) => self.binding_to_type_info_clear_facets(x.0, x.1.as_deref()),
+            Binding::EnumGlobalMember(_) => TypeInfo::of_ty(self.binding_to_type(binding, errors)),
             _ => {
                 // All other Bindings model `Type` level operations where we do not
                 // propagate any attribute narrows.
@@ -8905,6 +8906,15 @@ impl<'ctx, 'answer, Ans: LookupAnswer> AnswersSolver<'ctx, 'answer, Ans> {
                     x.range,
                     errors,
                 )
+            }
+            Binding::EnumGlobalMember(x) => {
+                let (class_idx, member) = x.as_ref();
+                match &self.get_idx(*class_idx).0 {
+                    Some(cls) => self
+                        .get_enum_member(cls, member)
+                        .map_or_else(|| self.heap.mk_any_error(), Lit::to_implicit_type),
+                    None => self.heap.mk_any_error(),
+                }
             }
             Binding::TypeAliasRef(x) => {
                 let index = self.bindings().idx_to_key(x.key_type_alias).0;

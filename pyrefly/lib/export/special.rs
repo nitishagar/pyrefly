@@ -34,6 +34,7 @@ pub(crate) enum SpecialExport {
     Enum,
     StrEnum,
     IntEnum,
+    GlobalEnum,
     TypedDict,
     CollectionsNamedTuple,
     TypingNamedTuple,
@@ -129,6 +130,7 @@ impl SpecialExport {
             "Enum" => Some(Self::Enum),
             "StrEnum" => Some(Self::StrEnum),
             "IntEnum" => Some(Self::IntEnum),
+            "global_enum" => Some(Self::GlobalEnum),
             "TypedDict" => Some(Self::TypedDict),
             "namedtuple" => Some(Self::CollectionsNamedTuple),
             "NamedTuple" => Some(Self::TypingNamedTuple),
@@ -263,7 +265,9 @@ impl SpecialExport {
             Self::Doc => matches!(m.as_str(), "typing_extensions" | "annotated_doc"),
             Self::CollectionsNamedTuple => matches!(m.as_str(), "collections"),
             Self::FunctoolsWraps | Self::FunctoolsUpdateWrapper => m == ModuleName::functools(),
-            Self::Enum | Self::StrEnum | Self::IntEnum => matches!(m.as_str(), "enum"),
+            Self::Enum | Self::StrEnum | Self::IntEnum | Self::GlobalEnum => {
+                matches!(m.as_str(), "enum")
+            }
             Self::Super
             | Self::Len
             | Self::Any

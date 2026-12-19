@@ -316,6 +316,8 @@ enum StaticStyle {
     MutableCapture(MutableCapture),
     /// I have a single definition, possibly annotated.
     SingleDef(Option<Idx<KeyAnnotation>>),
+    /// I am an enum member exported into module scope by `enum.global_enum`.
+    GlobalEnumMember,
     /// I am an ImplicitGlobal definition.
     ImplicitGlobal,
     /// I am defined only by delete statements, with no other definitions.
@@ -380,6 +382,7 @@ impl StaticStyle {
         match self {
             Self::MutableCapture(capture) => capture.annotation(),
             Self::Anywhere(ann) | Self::SingleDef(ann) => *ann,
+            Self::GlobalEnumMember => None,
             Self::Delete
             | Self::ImplicitGlobal
             | Self::MergeableImport
@@ -423,6 +426,7 @@ impl StaticStyle {
                     Self::SingleDef(Some(get_annotation_idx(*ann)))
                 }
                 DefinitionStyle::ImplicitGlobal => Self::ImplicitGlobal,
+                DefinitionStyle::GlobalEnumMember => Self::GlobalEnumMember,
                 DefinitionStyle::ImportModule(..) => Self::MergeableImport,
                 DefinitionStyle::Unannotated(..)
                 | DefinitionStyle::ImportAs(..)
@@ -458,6 +462,7 @@ impl StaticInfo {
                 Key::Import(Box::new((name.clone(), self.range)))
             }
             StaticStyle::ImplicitGlobal => Key::ImplicitGlobal(Box::new(name.clone())),
+            StaticStyle::GlobalEnumMember => Key::GlobalEnumMember(short_identifier()),
             StaticStyle::SingleDef(..) => Key::Definition(short_identifier()),
         }
     }
@@ -2029,7 +2034,9 @@ fn is_stable_import(info: &FlowInfo, name: &Name, stat: &Static, range: TextRang
             FlowStyle::Import(..) | FlowStyle::ImportAs(_) | FlowStyle::MergeableImport(_)
         ) && stat.0.get(name).is_none_or(|decl| {
             let eligible = match decl.style {
-                StaticStyle::SingleDef(_) | StaticStyle::ImplicitImport(_) => true,
+                StaticStyle::SingleDef(_)
+                | StaticStyle::GlobalEnumMember
+                | StaticStyle::ImplicitImport(_) => true,
                 // Wildcard symbols also have this static style, but their declaration
                 // ranges can collapse multiple imports. Only real module values qualify.
                 StaticStyle::MergeableImport => {
@@ -5468,8 +5475,10 @@ impl Scopes {
                     }
                     style => {
                         return defined_at.is_some_and(|defined_at| {
-                            !(matches!(style, StaticStyle::SingleDef(_))
-                                && info.range.end() <= defined_at)
+                            !(matches!(
+                                style,
+                                StaticStyle::SingleDef(_) | StaticStyle::GlobalEnumMember
+                            ) && info.range.end() <= defined_at)
                         });
                     }
                 }
@@ -5641,6 +5650,7 @@ impl Scopes {
                 original.style,
                 StaticStyle::Anywhere(_)
                     | StaticStyle::SingleDef(_)
+                    | StaticStyle::GlobalEnumMember
                     | StaticStyle::NestedGlobal { .. }
             ) =>
             {
@@ -9429,7 +9439,9 @@ impl<'a> BindingsBuilder<'a> {
             scope.stat.0.get(name).is_some_and(|info| {
                 matches!(
                     info.style,
-                    StaticStyle::Anywhere(_) | StaticStyle::SingleDef(_)
+                    StaticStyle::Anywhere(_)
+                        | StaticStyle::SingleDef(_)
+                        | StaticStyle::GlobalEnumMember
                 )
             })
         };

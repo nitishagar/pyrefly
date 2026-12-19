@@ -241,6 +241,7 @@ impl Bindings {
             | Binding::TypeLevelLambdaParameter(..)
             | Binding::FunctionParameter(..)
             | Binding::Sentinel(..)
+            | Binding::EnumGlobalMember(..)
             | Binding::Any(..)
             | Binding::Quantified(..)
             | Binding::ClassBodyUnknownName(..)
@@ -297,7 +298,7 @@ impl Bindings {
                     (Key::Definition(_), Binding::LambdaParameter(..)) => {
                         "lambda parameter".to_owned()
                     }
-                    (Key::Definition(_), _) => at.to_string(),
+                    (Key::Definition(_) | Key::GlobalEnumMember(_), _) => at.to_string(),
                     (Key::Delete(_), _) => format!("del {at}"),
                     (Key::ImplicitGlobal(_), _) => "module attribute".to_owned(),
                     (Key::ComputedRead(_), _) | (Key::MutableCapture(_), Binding::Any(_)) => {
@@ -394,6 +395,7 @@ impl<'a> UseDefWalk<'a> {
                 matches!(
                     bindings.idx_to_key(idx),
                     Key::Definition(_)
+                        | Key::GlobalEnumMember(_)
                         | Key::Import(_)
                         | Key::ModuleAlias(_)
                         | Key::OverlayImport(_)

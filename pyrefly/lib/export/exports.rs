@@ -27,6 +27,7 @@ use ruff_text_size::TextSize;
 use starlark_map::small_map::SmallMap;
 use starlark_map::small_set::SmallSet;
 
+use crate::binding::scope::is_constant_name;
 use crate::export::definitions::DefinitionStyle;
 use crate::export::definitions::Definitions;
 use crate::export::definitions::DunderAllEntry;
@@ -564,6 +565,11 @@ impl Exports {
             .is_some_and(|final_name| final_name.has_declared_type)
     }
 
+    /// The enum members that `enum.global_enum` exported into module scope, keyed by class-name range.
+    pub(crate) fn global_enum_members(&self) -> &SmallMap<TextRange, Vec<(Name, TextRange)>> {
+        &self.definitions.global_enum_members
+    }
+
     /// The module that `import x`, `import x.y` or `import x as name` binds to `name`.
     pub(crate) fn imported_module(&self, name: &Name) -> Option<ModuleName> {
         match self.definitions.definitions.get(name)?.style {
@@ -739,6 +745,18 @@ impl Exports {
                             special_export,
                         })
                     }
+                    DefinitionStyle::GlobalEnumMember => ExportLocation::ThisModule(Export {
+                        location: definition.range,
+                        symbol_kind: Some(if is_constant_name(name.key()) {
+                            SymbolKind::Constant
+                        } else {
+                            SymbolKind::Variable
+                        }),
+                        doc_ranges: definition.doc_ranges.clone(),
+                        deprecation,
+                        is_final,
+                        special_export,
+                    }),
                     // The final location is this module in several edge cases that can occur analyzing invalid code:
                     // - An invalid import
                     // - A variable defined only by a `del` statement but never initialized
@@ -1091,6 +1109,17 @@ _x = 2
             assert!(!contains(x, &imports, "magic"));
         }
         assert!(contains(&executable, &imports, "simple_val"));
+    }
+
+    #[test]
+    fn test_global_enum_member_stub_wildcard() {
+        let interface = mk_exports(
+            "import enum\n@enum.global_enum\nclass Color(enum.Enum):\n    RED = 1\n",
+            ModuleStyle::Interface,
+        );
+        let wildcard = interface.wildcard(&SmallMap::new());
+        assert!(wildcard.contains(&Name::new("RED")));
+        assert!(wildcard.contains(&Name::new("Color")));
     }
 
     #[test]

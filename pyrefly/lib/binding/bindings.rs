@@ -764,6 +764,8 @@ pub(crate) struct BindingsBuilder<'a> {
     subsequently_initialized: SmallSet<Idx<KeyAnnotation>>,
     /// See `Bindings::class_scope_fallback`.
     pub(crate) class_scope_fallbacks: SmallMap<TextRange, Idx<Key>>,
+    /// Global enum members precomputed by exports, keyed by class-name range.
+    pub(crate) global_enum_members: SmallMap<TextRange, Vec<(Name, TextRange)>>,
     /// Defaults extracted from an adjacent `__new__.__defaults__` assignment,
     /// set by `stmts()` and consumed by namedtuple synthesis in `stmt()`.
     pub(crate) adjacent_namedtuple_defaults: Option<Vec<Expr>>,
@@ -1464,6 +1466,7 @@ impl Bindings {
             shape_string_annotation: None,
             subsequently_initialized: SmallSet::new(),
             class_scope_fallbacks: SmallMap::new(),
+            global_enum_members: exports.global_enum_members().clone(),
             adjacent_namedtuple_defaults: None,
             promote_ranges: SmallSet::new(),
             forward_ref_ranges: SmallSet::new(),
@@ -1545,7 +1548,14 @@ impl Bindings {
                     BindingExport::AnnotatedForward(ann, key)
                 }
                 Exportable::Initialized(key, None) => {
-                    BindingExport::forward_maybe_promote(key, name.key())
+                    if matches!(
+                        builder.table.get::<Key>().0.idx_to_key(key),
+                        Key::GlobalEnumMember(_)
+                    ) {
+                        BindingExport::Forward(key)
+                    } else {
+                        BindingExport::forward_maybe_promote(key, name.key())
+                    }
                 }
                 Exportable::Uninitialized(key) => BindingExport::forward_maybe_promote(
                     builder.table.types.0.insert(key),
@@ -3869,6 +3879,7 @@ impl<'a> BindingsBuilder<'a> {
                     | Binding::ContextValue(..)
                     | Binding::ExceptionHandler(..)
                     | Binding::Import(..)
+                    | Binding::EnumGlobalMember(..)
             )
         {
             return;
